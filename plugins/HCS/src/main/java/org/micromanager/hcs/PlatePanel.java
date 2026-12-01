@@ -432,9 +432,9 @@ public class PlatePanel extends JPanel {
    }
    
    private Point scaleDeviceToPixel(double x, double y) {
-      Point2D.Double offset = plateGui_.getOffset();
-      int pixX = (int) ((x - offset.getX()) * drawingParams_.xFactor + activeRect_.x + 0.5);
-      int pixY = (int) ((y - offset.getY()) * drawingParams_.yFactor + activeRect_.y + 0.5);
+      Point2D.Double platePt = plateGui_.stageToPlate(new Point2D.Double(x, y));
+      int pixX = (int) (platePt.x * drawingParams_.xFactor + activeRect_.x + 0.5);
+      int pixY = (int) (platePt.y * drawingParams_.yFactor + activeRect_.y + 0.5);
       
       return new Point(pixX, pixY);
    }
@@ -843,8 +843,7 @@ public class PlatePanel extends JPanel {
    }
 
    private Point2D.Double offsetCorrectedXYPosition(Point2D.Double xyStagePos) {
-      Point2D.Double offset = plateGui_.getOffset();
-      return new Point2D.Double(xyStagePos.x - offset.getX(), xyStagePos.y - offset.getY());
+      return plateGui_.stageToPlate(xyStagePos);
    }
 
    /**

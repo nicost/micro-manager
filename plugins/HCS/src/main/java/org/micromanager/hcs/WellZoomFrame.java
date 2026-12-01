@@ -368,12 +368,10 @@ public class WellZoomFrame extends JFrame {
                && currentWellLabel_.equals(currentWell_.getLabel());
 
          if (stageInWell) {
-            // Convert device → plate coords using the calibration offset.
-            Point2D.Double offset = plateGui_.getOffset();
-            double stagePlateX = stageDevPos_.x - offset.x;
-            double stagePlateY = stageDevPos_.y - offset.y;
-            double stageRelX = stagePlateX - wellCx;
-            double stageRelY = stagePlateY - wellCy;
+            // Convert device → plate coords using the calibration.
+            Point2D.Double stagePlate = plateGui_.stageToPlate(stageDevPos_);
+            double stageRelX = stagePlate.x - wellCx;
+            double stageRelY = stagePlate.y - wellCy;
             int spxX = (int) (stageRelX * xFactor + cx + 0.5);
             int spxY = (int) (stageRelY * yFactor + cy + 0.5);
             int spW = Math.max(MIN_INDICATOR_PX, (int) (cameraFovX_ * xFactor + 0.5));

@@ -35,9 +35,11 @@ import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -63,6 +65,8 @@ import org.micromanager.propertymap.MutablePropertyMapView;
  * is currently positioned on.
  * The user can either define the current position as the center of that well
  * or select the 4 edges and let the application calculate the center.
+ * Optionally, the centers of 3 wells can be marked, which also corrects for
+ * plate rotation and scale.
  *
  * @author Nico Stuurman
  */
@@ -73,6 +77,11 @@ public class CalibrationFrame extends JFrame {
    private final String calibrationRecommended = "Recommended";
    private static final String OFFSETX = "OffsetX";
    private static final String OFFSETY = "OffsetY";
+   private static final String TRANSFORM = "Transform";
+   private static final String THREE_WELL = "ThreeWellCalibration";
+   // Beyond these limits the user is asked to confirm a 3-well calibration.
+   private static final double MAX_ROTATION_DEG = 2.0;
+   private static final double MAX_SCALE_ERROR = 0.02;
 
 
    /**
@@ -107,30 +116,42 @@ public class CalibrationFrame extends JFrame {
       contents.add(warningLabel2, "span 4, center, wrap");
       contents.add(new JSeparator(), "span 4, grow, wrap");
 
+      final JCheckBox threeWellCheckBox = new JCheckBox(
+            "Use 3-well calibration (corrects plate rotation; recommended for 384+ wells)");
+      threeWellCheckBox.setToolTipText("<html>Mark the centers of 3 wells, preferably in 3 "
+            + "corners of the plate.<br>This corrects for a plate that is rotated relative "
+            + "to the stage axes,<br>and for small differences in well spacing.</html>");
+      contents.add(threeWellCheckBox, "span 4, wrap");
+      contents.add(new JSeparator(), "span 4, grow, wrap");
+
       final List<String> rows = new ArrayList<>();
       final Map<String, Integer> rowNumbers = new HashMap<>();
       for (int i = 1; i < plate.getNumRows() + 1; i++) {
          rows.add(plate.getRowLabel(i));
          rowNumbers.put(plate.getRowLabel(i), i);
       }
+
+      // ---- single well calibration ----
+      final JPanel singleWellPanel = new JPanel(
+            new MigLayout("insets 0, align, center, fillx, gap 12"));
       SpinnerModel model = new SpinnerListModel(rows);
       final JSpinner rowSpinner = new JSpinner(model);
-      contents.add(new JLabel("row:"), "span 2, split 2, gap 60");
-      contents.add(rowSpinner, "width 50, center, pushx, gap 5");
+      singleWellPanel.add(new JLabel("row:"), "span 2, split 2, gap 60");
+      singleWellPanel.add(rowSpinner, "width 50, center, pushx, gap 5");
 
       model = new SpinnerNumberModel(1, 1, plate.getNumColumns(), 1);
       final JSpinner columnSpinner = new JSpinner(model);
-      contents.add(new JLabel("column:"), "span 2, split 2, gap 60");
-      contents.add(columnSpinner, "width 50, center, pushx, gap 5, wrap");
+      singleWellPanel.add(new JLabel("column:"), "span 2, split 2, gap 60");
+      singleWellPanel.add(columnSpinner, "width 50, center, pushx, gap 5, wrap");
 
-      contents.add(new JLabel("Either position the XY stage at the center of "
+      singleWellPanel.add(new JLabel("Either position the XY stage at the center of "
             + "the selected well and press OK."), "span 4, wrap");
 
-      contents.add(new JSeparator(), "span4, grow, wrap");
+      singleWellPanel.add(new JSeparator(), "span4, grow, wrap");
 
-      contents.add(new JLabel("Or mark the top, right, bottom, and left edge "
+      singleWellPanel.add(new JLabel("Or mark the top, right, bottom, and left edge "
             + "of the selected well and press OK"), "span 4, wrap");
-      contents.add(new JLabel("Use live mode and a Pattern Overlay to position "
+      singleWellPanel.add(new JLabel("Use live mode and a Pattern Overlay to position "
             + " edges in the center of the image."), "span 4, wrap");
 
       final Point2D.Double[] edges = new Point2D.Double[4];
@@ -156,14 +177,50 @@ public class CalibrationFrame extends JFrame {
 
       final JLabel[] edgeLabels = {leftLabel, topLabel, rightLabel, bottomLabel};
 
-      contents.add(topButton, "span 4, center, wrap");
-      contents.add(topLabel, "span 4, center, wrap");
-      contents.add(leftButton, "span 2, center");
-      contents.add(rightButton, "span 2, center, wrap");
-      contents.add(leftLabel, "span 2, center");
-      contents.add(rightLabel, "span 2, center, wrap");
-      contents.add(bottomLabel, "span 4, center, wrap");
-      contents.add(bottomButton, "span 4, center, wrap");
+      singleWellPanel.add(topButton, "span 4, center, wrap");
+      singleWellPanel.add(topLabel, "span 4, center, wrap");
+      singleWellPanel.add(leftButton, "span 2, center");
+      singleWellPanel.add(rightButton, "span 2, center, wrap");
+      singleWellPanel.add(leftLabel, "span 2, center");
+      singleWellPanel.add(rightLabel, "span 2, center, wrap");
+      singleWellPanel.add(bottomLabel, "span 4, center, wrap");
+      singleWellPanel.add(bottomButton, "span 4, center, wrap");
+      contents.add(singleWellPanel, "span 4, grow, hidemode 3, wrap");
+
+      // ---- three well calibration ----
+      final JPanel threeWellPanel = new JPanel(
+            new MigLayout("insets 0, align, center, fillx, gap 12"));
+      threeWellPanel.add(new JLabel("For each well: select it, position the XY stage at "
+            + "its center, and press Set."), "span 6, wrap");
+      threeWellPanel.add(new JLabel("Use wells far apart, preferably in 3 corners "
+            + "of the plate."), "span 6, wrap");
+      final JSpinner[] threeRowSpinners = new JSpinner[3];
+      final JSpinner[] threeColSpinners = new JSpinner[3];
+      final JLabel[] threeLabels = new JLabel[3];
+      final Point2D.Double[] threeStage = new Point2D.Double[3];
+      final String[] defaultRows = {rows.get(0), rows.get(0), rows.get(rows.size() - 1)};
+      final int[] defaultCols = {1, plate.getNumColumns(), 1};
+      for (int i = 0; i < 3; i++) {
+         threeStage[i] = new Point2D.Double();
+         threeLabels[i] = new JLabel(notset);
+         threeRowSpinners[i] = new JSpinner(new SpinnerListModel(rows));
+         threeRowSpinners[i].setValue(defaultRows[i]);
+         threeColSpinners[i] = new JSpinner(
+               new SpinnerNumberModel(defaultCols[i], 1, plate.getNumColumns(), 1));
+         // A stage position only belongs to the well that was selected when it was set.
+         final JLabel label = threeLabels[i];
+         threeRowSpinners[i].addChangeListener(e -> label.setText(notset));
+         threeColSpinners[i].addChangeListener(e -> label.setText(notset));
+         JButton setButton = new JButton("Set");
+         setButton.addActionListener(new EdgeListener(studio, label, threeStage[i]));
+         threeWellPanel.add(new JLabel("Well " + (i + 1) + "  row:"));
+         threeWellPanel.add(threeRowSpinners[i], "width 50");
+         threeWellPanel.add(new JLabel("column:"));
+         threeWellPanel.add(threeColSpinners[i], "width 50");
+         threeWellPanel.add(setButton);
+         threeWellPanel.add(label, "width 180!, wrap");
+      }
+      contents.add(threeWellPanel, "span 4, grow, hidemode 3, wrap");
 
       contents.add(new JSeparator(), "span4, grow, wrap");
 
@@ -184,11 +241,19 @@ public class CalibrationFrame extends JFrame {
                   PropertyMap propertyMap = PropertyMaps.loadJSON(loadCalibration);
                   if (propertyMap.containsDouble(OFFSETX) && propertyMap.containsDouble(OFFSETY)
                            && propertyMap.containsString(calibrationMethod)) {
-                     Point2D.Double offset = new Point2D.Double(propertyMap.getDouble(OFFSETX, 0.0),
-                           propertyMap.getDouble(OFFSETY, 0.0));
+                     PlateCalibration calibration = null;
+                     if (propertyMap.containsDoubleList(TRANSFORM)) {
+                        calibration = PlateCalibration.fromList(
+                              propertyMap.getDoubleList(TRANSFORM, new ArrayList<>()));
+                     }
+                     if (calibration == null) {
+                        calibration = PlateCalibration.fromOffset(new Point2D.Double(
+                              propertyMap.getDouble(OFFSETX, 0.0),
+                              propertyMap.getDouble(OFFSETY, 0.0)));
+                     }
                      settings.putString(calibrationMethod, propertyMap.getString(
                            calibrationMethod, calibrationRecommended));
-                     siteGenerator.finishCalibration(offset);
+                     siteGenerator.finishCalibration(calibration);
                      this.dispose();
                   }
                } catch (IOException ioe) {
@@ -205,6 +270,10 @@ public class CalibrationFrame extends JFrame {
             DefaultPropertyMap.Builder builder = new DefaultPropertyMap.Builder();
             builder.putDouble(OFFSETX, offset.getX());
             builder.putDouble(OFFSETY, offset.getY());
+            PlateCalibration calibration = siteGenerator.getCalibration();
+            if (calibration != null) {
+               builder.putDoubleList(TRANSFORM, calibration.toList());
+            }
             builder.putString(calibrationMethod,
                   settings.getString(calibrationMethod, calibrationRecommended));
             File saveCalibration = FileDialogs.save(this, "Save calibration", OFFSET_FILE);
@@ -235,7 +304,8 @@ public class CalibrationFrame extends JFrame {
                   + calibrationLegacy + ": The XY stage adapter's coordinates will be reset. <br>"
                   + "Positions saved during this session of MicroManager will not <br>"
                   + "be valid in a new session unless the same calibration is run again. <br>"
-                  + "Calibration will need to be performed every time this plugin is used.<br><br>"
+                  + "Calibration will need to be performed every time this plugin is used.<br>"
+                  + "Not available with 3-well calibration.<br><br>"
                   + calibrationRecommended
                   + ": Positions will be saved in terms of the default XY <br>"
                   + "coordinate system. Calibration will be saved and will only need to be <br>"
@@ -246,9 +316,30 @@ public class CalibrationFrame extends JFrame {
       contents.add(methodPanel, "span 2");
       methodCombo.setSelectedItem(settings.getString(calibrationMethod, calibrationRecommended));
 
+      threeWellCheckBox.addActionListener(e -> {
+         boolean threeWell = threeWellCheckBox.isSelected();
+         singleWellPanel.setVisible(!threeWell);
+         threeWellPanel.setVisible(threeWell);
+         if (threeWell) {
+            methodCombo.setSelectedItem(calibrationRecommended);
+         }
+         methodCombo.setEnabled(!threeWell);
+         settings.putBoolean(THREE_WELL, threeWell);
+         ourFrame.pack();
+      });
+      boolean threeWellStart = settings.getBoolean(THREE_WELL, false);
+      threeWellCheckBox.setSelected(threeWellStart);
+      singleWellPanel.setVisible(!threeWellStart);
+      threeWellPanel.setVisible(threeWellStart);
+      if (threeWellStart) {
+         methodCombo.setSelectedItem(calibrationRecommended);
+      }
+      methodCombo.setEnabled(!threeWellStart);
+
       JButton cancelButton = new JButton("Cancel");
       cancelButton.addActionListener(e -> {
          cleanup(edgeLabels);
+         cleanup(threeLabels);
          ourFrame.dispose();
       });
       contents.add(cancelButton, "span 4, split 2, tag cancel");
@@ -256,6 +347,48 @@ public class CalibrationFrame extends JFrame {
       // OK Button, this is where all the action happens
       JButton okButton = new JButton("OK");
       okButton.addActionListener(e -> {
+         if (threeWellCheckBox.isSelected()) {
+            for (JLabel label : threeLabels) {
+               if (label.getText().equals(notset)) {
+                  studio.logs().showMessage("Set the stage position for all 3 wells", ourFrame);
+                  return;
+               }
+            }
+            Point2D.Double[] platePts = new Point2D.Double[3];
+            for (int i = 0; i < 3; i++) {
+               platePts[i] = wellCenter(plate,
+                     rowNumbers.get((String) threeRowSpinners[i].getValue()),
+                     (Integer) threeColSpinners[i].getValue());
+            }
+            PlateCalibration calibration;
+            try {
+               calibration = PlateCalibration.fromThreePoints(platePts, threeStage);
+            } catch (HCSException hcse) {
+               studio.logs().showError(hcse.getMessage(), ourFrame);
+               return;
+            }
+            String summary = describe(calibration);
+            if (Math.abs(calibration.getRotationDeg()) > MAX_ROTATION_DEG
+                  || Math.abs(calibration.getScaleX() - 1.0) > MAX_SCALE_ERROR
+                  || Math.abs(calibration.getScaleY() - 1.0) > MAX_SCALE_ERROR) {
+               int answer = JOptionPane.showConfirmDialog(ourFrame,
+                     "The calibration differs a lot from the plate definition:\n"
+                     + summary + "\nPlease check that the correct wells were selected.\n"
+                     + "Use this calibration anyway?",
+                     "Unusual calibration", JOptionPane.YES_NO_OPTION,
+                     JOptionPane.WARNING_MESSAGE);
+               if (answer != JOptionPane.YES_OPTION) {
+                  return;
+               }
+            } else {
+               JOptionPane.showMessageDialog(ourFrame, "3-well calibration set:\n" + summary);
+            }
+            settings.putString(calibrationMethod, calibrationRecommended);
+            siteGenerator.finishCalibration(calibration);
+            cleanup(threeLabels);
+            dispose();
+            return;
+         }
          int rowNr = rowNumbers.get((String) rowSpinner.getValue());
          int colNr = (Integer) columnSpinner.getValue();
          // check for edges and be smart about it
@@ -316,9 +449,7 @@ public class CalibrationFrame extends JFrame {
             }
          }
          try {
-            Point2D.Double pt = new Point2D.Double(
-                  plate.getFirstWellX() + (colNr - 1) * plate.getWellSpacingX(),
-                  plate.getFirstWellY() + (rowNr - 1) * plate.getWellSpacingY());
+            Point2D.Double pt = wellCenter(plate, rowNr, colNr);
             Point2D.Double offset;
             if (calibrationRecommended.equals(methodCombo.getSelectedItem())) {
                double x = studio.core().getXPosition();
@@ -349,6 +480,28 @@ public class CalibrationFrame extends JFrame {
       super.setResizable(false);
       super.setVisible(true);
 
+   }
+
+   /**
+    * Center of the given well in plate coordinates.
+    *
+    * @param plate plate definition
+    * @param rowNr 1-based row number
+    * @param colNr 1-based column number
+    * @return well center in plate coordinates (microns)
+    */
+   private static Point2D.Double wellCenter(SBSPlate plate, int rowNr, int colNr) {
+      return new Point2D.Double(
+            plate.getFirstWellX() + (colNr - 1) * plate.getWellSpacingX(),
+            plate.getFirstWellY() + (rowNr - 1) * plate.getWellSpacingY());
+   }
+
+   private static String describe(PlateCalibration calibration) {
+      Point2D.Double offset = calibration.getTranslation();
+      return String.format(Locale.US,
+            "Offset: %.1f, %.1f um%nRotation: %.3f deg%nScale X: %.4f, Scale Y: %.4f",
+            offset.x, offset.y, calibration.getRotationDeg(),
+            calibration.getScaleX(), calibration.getScaleY());
    }
 
    private class EdgeListener implements ActionListener {

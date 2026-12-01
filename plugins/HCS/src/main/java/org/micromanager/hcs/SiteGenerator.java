@@ -76,7 +76,7 @@ public class SiteGenerator extends JFrame implements ParentPlateGUI {
    private final PlatePanel platePanel_;
    private final Studio studio_;
    private final Point2D.Double xyStagePos_;
-   private Point2D.Double offset_;
+   private PlateCalibration calibration_;
    private boolean isCalibratedXY_ = false;
    private double zStagePos_;
    private final AtomicReference<ImmutablePoint> cursorPos_;
@@ -92,6 +92,7 @@ public class SiteGenerator extends JFrame implements ParentPlateGUI {
    private static final String SITE_ROWS         = "site_rows";
    private static final String SITE_COLS         = "site_cols";
    private static final String SITE_OFFSET       = "site_offset"; // in um
+   private static final String SITE_TRANSFORM    = "site_transform"; // plate -> stage affine
    private static final String SPACING_MODE      = "spacing_mode";
    private static final String LIST_OVERWRITE    = "list_overwrite";
    private static final String WELL_ZOOM_OPEN    = "well_zoom_open";
@@ -556,12 +557,18 @@ public class SiteGenerator extends JFrame implements ParentPlateGUI {
       settings.putString(SITE_COLS, columnsField_.getText());
       settings.putString(SPACING_MODE, (String) spacingMode_.getSelectedItem());
       Double[] offset;
-      if (isCalibratedXY_) {
-         offset = new Double[] {offset_.getX(), offset_.getY()};
+      List<Double> transform;
+      if (isCalibratedXY_ && calibration_ != null) {
+         // site_offset is still read by the Explorer plugin and by older versions
+         Point2D.Double translation = calibration_.getTranslation();
+         offset = new Double[] {translation.getX(), translation.getY()};
+         transform = calibration_.toList();
       } else {
          offset = new Double[] {Double.NaN, Double.NaN};
+         transform = Collections.nCopies(6, Double.NaN);
       }
       settings.putDoubleList(SITE_OFFSET, Arrays.asList(offset));
+      settings.putDoubleList(SITE_TRANSFORM, transform);
       settings.putBoolean(LIST_OVERWRITE, overWriteMMList_.isSelected());
       settings.putBoolean(WELL_ZOOM_OPEN,
             wellZoomFrame_ != null && wellZoomFrame_.isVisible());
@@ -585,7 +592,14 @@ public class SiteGenerator extends JFrame implements ParentPlateGUI {
               .toArray(new Double[0]);
       // If the offset appears to be valid numbers then a calibration was previously run.
       isCalibratedXY_ = Double.isFinite(offset[0]) && Double.isFinite(offset[1]);
-      offset_ = new Point2D.Double(offset[0], offset[1]);
+      calibration_ = null;
+      if (isCalibratedXY_) {
+         calibration_ = PlateCalibration.fromList(settings.getDoubleList(SITE_TRANSFORM,
+               Collections.nCopies(6, Double.NaN)));
+         if (calibration_ == null) {
+            calibration_ = PlateCalibration.fromOffset(new Point2D.Double(offset[0], offset[1]));
+         }
+      }
       moveStage_.setEnabled(isCalibratedXY_);
       overWriteMMList_.setSelected(settings.getBoolean(LIST_OVERWRITE, true));
       appendToMMList_.setSelected(!settings.getBoolean(LIST_OVERWRITE, true));
@@ -654,8 +668,9 @@ public class SiteGenerator extends JFrame implements ParentPlateGUI {
             for (int k = 0; k < msp.size(); k++) {
                StagePosition sp = msp.get(k);
                if (sp.is2DStagePosition()) {
-                  sp.set2DPosition(msp.getDefaultXYStage(), sp.get2DPositionX() + offset_.getX(), 
-                          sp.get2DPositionY() + offset_.getY());
+                  Point2D.Double stagePt = plateToStage(new Point2D.Double(
+                        sp.get2DPositionX(), sp.get2DPositionY()));
+                  sp.set2DPosition(msp.getDefaultXYStage(), stagePt.x, stagePt.y);
                }
             }
             // add Z position if 3-point focus is enabled
@@ -1026,11 +1041,10 @@ public class SiteGenerator extends JFrame implements ParentPlateGUI {
          return;
       }
       try {
-         double devX = studio_.getCMMCore().getXPosition();
-         double devY = studio_.getCMMCore().getYPosition();
-         Point2D.Double offset = getOffset();
-         double plateX = devX - offset.getX();
-         double plateY = devY - offset.getY();
+         Point2D.Double platePt = stageToPlate(new Point2D.Double(
+               studio_.getCMMCore().getXPosition(), studio_.getCMMCore().getYPosition()));
+         double plateX = platePt.x;
+         double plateY = platePt.y;
          plate_.shiftFirstWell(plateX - plate_.getFirstWellX(),
                                plateY - plate_.getFirstWellY());
          updateXySpacing();
@@ -1053,7 +1067,16 @@ public class SiteGenerator extends JFrame implements ParentPlateGUI {
     * @param offset Offset found during Calibration
     */
    public void finishCalibration(Point2D.Double offset) {
-      offset_ = offset;
+      finishCalibration(PlateCalibration.fromOffset(offset));
+   }
+
+   /**
+    * Finish Calibration.
+    *
+    * @param calibration plate to stage mapping found during Calibration
+    */
+   public void finishCalibration(PlateCalibration calibration) {
+      calibration_ = calibration;
       isCalibratedXY_ = true;
       regenerate();
       moveStage_.setEnabled(true);
@@ -1130,13 +1153,38 @@ public class SiteGenerator extends JFrame implements ParentPlateGUI {
       notifyWellZoom();
    }
    
+   /**
+    * Current plate to stage calibration.
+    *
+    * @return calibration, or null when not calibrated
+    */
+   public PlateCalibration getCalibration() {
+      return isCalibratedXY_ ? calibration_ : null;
+   }
+
    @Override
    public Point2D.Double getOffset() {
-      if (offset_ == null) {
+      if (calibration_ == null) {
          return new Point2D.Double(0, 0);
       } else {
-         return offset_;
+         return calibration_.getTranslation();
       }
+   }
+
+   @Override
+   public Point2D.Double plateToStage(Point2D.Double plate) {
+      if (calibration_ == null) {
+         return new Point2D.Double(plate.x, plate.y);
+      }
+      return calibration_.toStage(plate);
+   }
+
+   @Override
+   public Point2D.Double stageToPlate(Point2D.Double stage) {
+      if (calibration_ == null) {
+         return new Point2D.Double(stage.x, stage.y);
+      }
+      return calibration_.toPlate(stage);
    }
 
    @Override
@@ -1146,8 +1194,7 @@ public class SiteGenerator extends JFrame implements ParentPlateGUI {
 
    @Override
    public Point2D.Double applyOffset(Point2D.Double pt) {
-      Point2D.Double offset = getOffset();
-      pt.setLocation(pt.getX() + offset.getX(), pt.getY() + offset.getY());
+      pt.setLocation(plateToStage(pt));
       return pt;
    }
 }
