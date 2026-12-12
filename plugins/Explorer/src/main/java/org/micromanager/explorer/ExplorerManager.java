@@ -438,7 +438,8 @@ public class ExplorerManager {
                  .getString(ExplorerFrame.STORAGE_BACKEND,
                          studio_.profile().getSettings(ExplorerFrame.class)
                                  .getBoolean(ExplorerFrame.USE_OME_ZARR, false)
-                                 ? ExplorerFrame.BACKEND_OME_ZARR : ExplorerFrame.BACKEND_NDTIFF);
+                                 ? ExplorerFrame.BACKEND_OME_ZARR
+                                 : ExplorerFrame.BACKEND_OME_BIGTIFF);
          // Neither OME backend supports RGB; fall back to NDTiff for RGB acquisitions.
          if (isRGB_ && (ExplorerFrame.BACKEND_OME_ZARR.equals(backend)
                  || ExplorerFrame.BACKEND_OME_BIGTIFF.equals(backend))) {

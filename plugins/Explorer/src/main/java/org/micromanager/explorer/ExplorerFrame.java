@@ -258,7 +258,7 @@ public class ExplorerFrame extends JFrame {
             settings_.putInteger(EXPLORE_OVERLAP_PERCENT, (Integer) overlapSpinner.getValue()));
       add(overlapSpinner, "wrap");
 
-      // Storage backend selector: NDTiff (default), OME-Zarr, or OME-BigTIFF.
+      // Storage backend selector: NDTiff, OME-Zarr, or OME-BigTIFF (default).
       add(new JLabel("Storage:"));
       JComboBox<String> storageCombo = new JComboBox<>(new String[]{
             "NDTiff", "OME-Zarr (experimental)", "OME-BigTIFF (experimental)"});
@@ -267,7 +267,7 @@ public class ExplorerFrame extends JFrame {
             + "RGB falls back to NDTiff.</html>");
       // Default honors a previously-saved OME-Zarr checkbox preference, without migrating it.
       String defaultBackend = settings_.getBoolean(USE_OME_ZARR, false)
-            ? BACKEND_OME_ZARR : BACKEND_NDTIFF;
+            ? BACKEND_OME_ZARR : BACKEND_OME_BIGTIFF;
       String backend = settings_.getString(STORAGE_BACKEND, defaultBackend);
       if (BACKEND_OME_ZARR.equals(backend)) {
          storageCombo.setSelectedIndex(1);
