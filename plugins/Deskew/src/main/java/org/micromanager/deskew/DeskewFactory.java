@@ -32,7 +32,17 @@ public class DeskewFactory implements ProcessorFactory {
             return new PassThroughProcessor();
          }
 
-         if (settings_.getString(DeskewFrame.MODE, "").equals(DeskewFrame.QUALITY)) {
+         final String mode = settings_.getString(DeskewFrame.MODE, "");
+         if (mode.equals(DeskewFrame.CUDA)) {
+            if (CudaDeskew.isAvailable()) {
+               return new CudaDeskewProcessor(studio_, deskewAcqManager_, settings_);
+            }
+            // e.g. settings originating from another computer
+            studio_.logs().logMessage("Deskew: CUDA is not available ("
+                     + CudaDeskew.unavailableReason() + "), using OpenCL instead.");
+            return new CliJDeskewProcessor(studio_, deskewAcqManager_, settings_);
+         }
+         if (mode.equals(DeskewFrame.QUALITY)) {
             return new CliJDeskewProcessor(studio_, deskewAcqManager_, settings_);
          }
          return new DeskewProcessor(studio_, deskewAcqManager_, settings_);
