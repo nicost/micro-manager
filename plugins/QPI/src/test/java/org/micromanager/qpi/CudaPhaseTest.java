@@ -13,6 +13,7 @@ import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.micromanager.cuda.CudaContext;
+import org.micromanager.cuda.CudaFft;
 import org.micromanager.cuda.CudaFftLibrary;
 
 /**
@@ -106,7 +107,7 @@ public class CudaPhaseTest {
                try (CudaFft fft = new CudaFft(context, size[0], size[1], size[2],
                      allowCufft)) {
                   assertEquals(fft.method(), allowCufft, fft.usesCufft());
-                  fft.maxLinesForTest_ = maxLines;
+                  fft.setMaxLinesForTest(maxLines);
                   context.upload(pointer, 0, data);
                   fft.transform(pointer, forward);
                   context.download(pointer, 0, data);

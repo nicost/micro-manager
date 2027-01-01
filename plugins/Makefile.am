@@ -17,6 +17,7 @@ nobase_mmplugin_DATA = \
 	AutoLase.jar \
 	CRISP.jar \
 	ChannelCorrector.jar \
+	Deconvolution.jar \
 	Deskew.jar \
 	Duplicator.jar \
 	Emu.jar \

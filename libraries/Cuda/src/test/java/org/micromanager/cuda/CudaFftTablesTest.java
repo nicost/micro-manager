@@ -1,4 +1,4 @@
-package org.micromanager.qpi;
+package org.micromanager.cuda;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -159,7 +159,7 @@ public class CudaFftTablesTest {
       assertEquals(16384, CudaFft.bluesteinLength(6151));
    }
 
-   /** Stage of fft_lines: the function fftLinesButterfly of qpi_kernels.cu, for any radix. */
+   /** Stage of fft_lines: the function fftLinesButterfly of fft_kernels.cu, for any radix. */
    private static void stage(double[] buf, int n, int p, int len, float[] roots,
                              double conj) {
       final int step = n / (p * len);

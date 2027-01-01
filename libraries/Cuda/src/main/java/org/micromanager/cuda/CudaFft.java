@@ -1,12 +1,10 @@
-package org.micromanager.qpi;
+package org.micromanager.cuda;
 
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import org.jtransforms.fft.DoubleFFT_1D;
-import org.micromanager.cuda.CudaContext;
-import org.micromanager.cuda.CudaFftLibrary;
 
 /**
  * In-place Fourier transform of a complex 2D or 3D array on the GPU.  The array holds
@@ -15,22 +13,23 @@ import org.micromanager.cuda.CudaFftLibrary;
  *
  * <p>NVIDIA's cuFFT library is used on computers that have it (it comes with the CUDA
  * toolkit, not with the display driver).  Otherwise the transform is carried out with
- * the kernels of this plugin (see qpi_kernels.cu): a mixed radix transform in the shared
+ * the kernels of this library (see fft_kernels.cu): a mixed radix transform in the shared
  * memory of the GPU for lengths that are products of small primes (which covers the usual
  * image sizes), and Bluestein's algorithm for other lengths.  These are a few times
- * slower than cuFFT.
+ * slower than cuFFT.  The kernels are loaded into the context when they are first needed.
  *
  * <p>Not thread safe: use one instance from one thread at a time.
  */
-final class CudaFft implements AutoCloseable {
-   /** Names of the kernels of this class in qpi_kernels.ptx. */
-   static final String[] FUNCTION_NAMES = {
+public final class CudaFft implements AutoCloseable {
+   private static final String PTX_RESOURCE = "/org/micromanager/cuda/fft_kernels.ptx";
+   /** Names of the kernels of this class in fft_kernels.ptx. */
+   private static final String[] FUNCTION_NAMES = {
       "fft_lines", "fft_lines_outer", "fft_lines_bluestein", "fft_bit_reverse", "fft_stage",
       "bluestein_in", "bluestein_multiply", "bluestein_out"};
 
-   /** Longest line that fft_lines can transform; QPI_FFT_CAPACITY in qpi_kernels.cu. */
-   static final int FFT_CAPACITY = 6144;
-   /** Largest prime factor that fft_lines handles; QPI_FFT_MAX_RADIX in qpi_kernels.cu. */
+   /** Longest line that fft_lines can transform; FFT_CAPACITY in fft_kernels.cu. */
+   public static final int FFT_CAPACITY = 6144;
+   /** Largest prime factor that fft_lines handles; FFT_MAX_RADIX in fft_kernels.cu. */
    static final int FFT_MAX_RADIX = 23;
    private static final int LINES_BLOCK = 512;
 
@@ -54,8 +53,7 @@ final class CudaFft implements AutoCloseable {
    // Second array for lines longer than FFT_CAPACITY.
    private long second_ = 0;
    private long secondBytes_ = 0;
-   /** For tests: limits the number of lines Bluestein handles at a time; 0 for no limit. */
-   long maxLinesForTest_ = 0;
+   private long maxLinesForTest_ = 0;
 
    /** Chirp and transformed convolution kernel on the GPU, see {@link #bluesteinTables}. */
    private static final class Tables {
@@ -79,13 +77,16 @@ final class CudaFft implements AutoCloseable {
    /**
     * Prepares transforms of arrays of the given size.
     *
-    * @param context    context in which the kernels of {@link #FUNCTION_NAMES} were loaded
+    * @param context    context in which the array lives
     * @param depth      number of planes, 1 for a 2D transform
     * @param height     number of rows
     * @param width      number of columns
-    * @param allowCufft false to use the kernels of this plugin even when cuFFT is present
+    * @param allowCufft false to use the kernels of this library even when cuFFT is present
+    * @throws IOException when cuFFT is not used and the kernels of this library can not be
+    *                     loaded, for instance because the NVIDIA driver is too old for them
     */
-   CudaFft(CudaContext context, int depth, int height, int width, boolean allowCufft) {
+   public CudaFft(CudaContext context, int depth, int height, int width, boolean allowCufft)
+            throws IOException {
       if (depth < 1 || height < 1 || width < 1) {
          throw new IllegalArgumentException("Sizes must be positive");
       }
@@ -95,31 +96,65 @@ final class CudaFft implements AutoCloseable {
       width_ = width;
       count_ = (long) depth * height * width;
       method_ = "built-in FFT";
-      if (!allowCufft) {
-         return;
+      if (allowCufft) {
+         if (CudaFftLibrary.isAvailable()) {
+            try {
+               plan_ = context_.createFftPlan(depth, height, width);
+               hasPlan_ = true;
+               method_ = "cuFFT (" + CudaFftLibrary.libraryName() + ")";
+               return;
+            } catch (IOException e) {
+               method_ += " (" + e.getMessage() + ")";
+            }
+         } else {
+            method_ += " (" + CudaFftLibrary.unavailableReason() + ")";
+         }
       }
-      if (!CudaFftLibrary.isAvailable()) {
-         method_ += " (" + CudaFftLibrary.unavailableReason() + ")";
-         return;
+      loadKernels(context_);
+   }
+
+   /**
+    * Whether the kernels of this class are part of the build.
+    */
+   public static boolean kernelsPresent() {
+      return CudaFft.class.getResource(PTX_RESOURCE) != null;
+   }
+
+   private static void loadKernels(CudaContext context) throws IOException {
+      synchronized (context) {
+         if (context.hasFunction(FUNCTION_NAMES[0])) {
+            return;
+         }
+         if (!kernelsPresent()) {
+            throw new IOException("The CUDA kernels for Fourier transforms (fft_kernels.ptx) "
+                     + "are not included in this build");
+         }
+         context.loadModule(CudaDriver.readKernels(CudaFft.class, PTX_RESOURCE),
+                  FUNCTION_NAMES);
       }
-      try {
-         plan_ = context_.createFftPlan(depth, height, width);
-         hasPlan_ = true;
-         method_ = "cuFFT (" + CudaFftLibrary.libraryName() + ")";
-      } catch (IOException e) {
-         method_ += " (" + e.getMessage() + ")";
-      }
+   }
+
+   /**
+    * For tests: limits the number of lines that Bluestein's algorithm handles at a time.
+    *
+    * @param maxLines largest number of lines, 0 for no limit
+    */
+   public void setMaxLinesForTest(long maxLines) {
+      maxLinesForTest_ = maxLines;
    }
 
    /**
     * How the transforms are carried out, for the log: "cuFFT (...)" or "built-in FFT (...)",
     * the latter with the reason why cuFFT is not used.
     */
-   String method() {
+   public String method() {
       return method_;
    }
 
-   boolean usesCufft() {
+   /**
+    * Whether cuFFT carries out the transforms, rather than the kernels of this library.
+    */
+   public boolean usesCufft() {
       return hasPlan_;
    }
 
@@ -130,7 +165,7 @@ final class CudaFft implements AutoCloseable {
     * @param forward true for the forward transform (negative exponent), false for the
     *                inverse (positive exponent, not divided by the number of elements)
     */
-   void transform(long data, boolean forward) throws IOException {
+   public void transform(long data, boolean forward) throws IOException {
       if (hasPlan_) {
          context_.executeFft(plan_, data, forward);
          return;
@@ -173,7 +208,9 @@ final class CudaFft implements AutoCloseable {
    }
 
    /**
-    * Starts a kernel with one thread per element and waits for it to finish.
+    * Starts a kernel with one thread per element and waits for it to finish.  For the
+    * element-wise kernels of plugins: thread t handles element t when t is less than the
+    * number of elements.
     *
     * @param context context in which the kernel was loaded
     * @param name    name of the kernel
@@ -181,7 +218,7 @@ final class CudaFft implements AutoCloseable {
     * @param args    kernel arguments; Long (device pointer or 64-bit integer), Integer,
     *                or Float
     */
-   static void launch(CudaContext context, String name, long count, Object... args)
+   public static void launch(CudaContext context, String name, long count, Object... args)
             throws IOException {
       final long blocks = Math.max(1L, (count + BLOCK - 1) / BLOCK);
       if (blocks > Integer.MAX_VALUE) {

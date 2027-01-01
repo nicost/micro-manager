@@ -105,6 +105,13 @@ public final class CudaContext implements AutoCloseable {
    }
 
    /**
+    * Whether a kernel of this name was loaded with {@link #loadModule}.
+    */
+   public synchronized boolean hasFunction(String functionName) {
+      return functions_.containsKey(functionName);
+   }
+
+   /**
     * Free memory on the GPU in bytes.
     */
    public synchronized long freeMemory() throws IOException {

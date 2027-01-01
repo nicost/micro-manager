@@ -1,13 +1,13 @@
 package org.micromanager.qpi;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.micromanager.cuda.CudaContext;
 import org.micromanager.cuda.CudaDriver;
 import org.micromanager.cuda.CudaException;
+import org.micromanager.cuda.CudaFft;
 
 /**
  * Phase reconstruction on an NVIDIA GPU, using the CUDA driver API through the classes in
@@ -130,10 +130,8 @@ final class CudaPhase implements AutoCloseable {
       final CudaContext context = new CudaContext(deviceIndex);
       boolean success = false;
       try {
-         final List<String> names = new ArrayList<>(Arrays.asList(FUNCTION_NAMES));
-         names.addAll(Arrays.asList(CudaFft.FUNCTION_NAMES));
          context.loadModule(CudaDriver.readKernels(CudaPhase.class, PTX_RESOURCE),
-                  names.toArray(new String[0]));
+                  FUNCTION_NAMES);
          success = true;
          return context;
       } catch (CudaException e) {
@@ -167,7 +165,7 @@ final class CudaPhase implements AutoCloseable {
     * @param deviceIndex index of the CUDA device, see {@link #deviceIndex(String)}
     * @param filter      result of {@link PhaseTransferFunction2D#phaseInverseFilterInPlace},
     *                    one plane of height x width complex values per slice
-    * @param allowCufft  false to use the FFT kernels of this plugin even when cuFFT is
+    * @param allowCufft  false to use the FFT kernels of Micro-Manager even when cuFFT is
     *                    present
     * @throws IOException when CUDA is not available or does not have enough memory
     */
@@ -201,8 +199,8 @@ final class CudaPhase implements AutoCloseable {
     * @param zPadding               slices to pad at both ends of the stack
     * @param regularizationStrength Tikhonov parameter
     * @param apodizationRolloff     roll-off fraction, 0 for none
-    * @param allowCufft             false to use the FFT kernels of this plugin even when
-    *                               cuFFT is present
+    * @param allowCufft             false to use the FFT kernels of Micro-Manager even
+    *                               when cuFFT is present
     * @throws IOException when CUDA is not available or does not have enough memory
     */
    static CudaPhase forPhase3D(int deviceIndex, float[][] transferFunction, int height,
